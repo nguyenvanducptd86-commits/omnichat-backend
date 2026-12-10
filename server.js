@@ -13,6 +13,31 @@ const YT_API_KEY = process.env.YT_API_KEY || '';
 const YT_ACCESS_TOKEN = process.env.YT_ACCESS_TOKEN || '';
 
 const incomingEvents = [];
+const fbNameCache = {};
+
+function vnTimeNow() {
+  return new Date().toLocaleTimeString('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+}
+
+async function getFbSenderName(senderId) {
+  if (!senderId) return 'Khách Facebook';
+  if (fbNameCache[senderId]) return fbNameCache[senderId];
+  if (!FB_PAGE_TOKEN) return 'Khách ' + senderId;
+  try {
+    const r = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(senderId)}?fields=name,first_name,last_name&access_token=${encodeURIComponent(FB_PAGE_TOKEN)}`);
+    const data = await r.json();
+    const fullName = data.name || [data.last_name, data.first_name].filter(Boolean).join(' ').trim();
+    if (fullName) {
+      fbNameCache[senderId] = fullName;
+      return fullName;
+    }
+  } catch (e) {}
+  return 'Khách ' + senderId;
+}
 
 // 1. Facebook Webhook Verification
 app.get('/webhook/facebook', (req, res) => {
@@ -26,26 +51,28 @@ app.get('/webhook/facebook', (req, res) => {
 });
 
 // 2. Facebook Webhook Receiver (Messenger + Page Comments)
-app.post('/webhook/facebook', (req, res) => {
+app.post('/webhook/facebook', async (req, res) => {
   const body = req.body;
   if (body.object === 'page') {
-    (body.entry || []).forEach((entry) => {
+    for (const entry of (body.entry || [])) {
       // Messenger DM
-      (entry.messaging || []).forEach((ev) => {
-        if (ev.message && ev.message.text) {
+      for (const ev of (entry.messaging || [])) {
+        if (ev.message && ev.message.text && !ev.message.is_echo) {
+          const senderName = await getFbSenderName(ev.sender && ev.sender.id);
           incomingEvents.unshift({
             eventId: (ev.message && ev.message.mid) || ('m_' + Date.now()),
             id: 'fb_dm_' + ev.sender.id,
             platform: 'facebook',
             type: 'message',
             senderId: ev.sender.id,
+            senderName,
             text: ev.message.text,
-            time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+            time: vnTimeNow()
           });
         }
-      });
+      }
       // Page Feed Comments
-      (entry.changes || []).forEach((ch) => {
+      for (const ch of (entry.changes || [])) {
         if (ch.field === 'feed' && ch.value && ch.value.item === 'comment' && ch.value.message) {
           incomingEvents.unshift({
             eventId: 'c_' + ch.value.comment_id,
@@ -55,11 +82,11 @@ app.post('/webhook/facebook', (req, res) => {
             commentId: ch.value.comment_id,
             senderName: (ch.value.from && ch.value.from.name) || 'Khách Facebook',
             text: ch.value.message,
-            time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+            time: vnTimeNow()
           });
         }
-      });
-    });
+      }
+    }
     return res.status(200).send('EVENT_RECEIVED');
   }
   return res.sendStatus(404);
