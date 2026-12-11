@@ -67,20 +67,47 @@ app.post('/webhook/facebook', async (req, res) => {
   const body = req.body;
   if (body.object === 'page') {
     for (const entry of (body.entry || [])) {
-      // Messenger DM
+      // Messenger DM (text, like thumbs-up, stickers, images, audio, video, files)
       for (const ev of (entry.messaging || [])) {
-        if (ev.message && ev.message.text && !ev.message.is_echo) {
-          const senderName = await getFbSenderName(ev.sender && ev.sender.id);
-          incomingEvents.unshift({
-            eventId: (ev.message && ev.message.mid) || ('m_' + Date.now()),
-            id: 'fb_dm_' + ev.sender.id,
-            platform: 'facebook',
-            type: 'message',
-            senderId: ev.sender.id,
-            senderName,
-            text: ev.message.text,
-            time: vnTimeNow()
-          });
+        if (ev.message && !ev.message.is_echo) {
+          const atts = Array.isArray(ev.message.attachments) ? ev.message.attachments : [];
+          let msgText = ev.message.text || '';
+          let imageUrl = '';
+          const likeStickers = [369239263222822, 369239343222814, 369239383222810];
+          if (!msgText && atts.length) {
+            const first = atts[0];
+            if (likeStickers.includes(Number(ev.message.sticker_id))) {
+              msgText = '👍';
+            } else if (ev.message.sticker_id) {
+              msgText = '🎨 [Sticker]';
+              imageUrl = (first.payload && first.payload.url) || '';
+            } else if (first.type === 'image') {
+              msgText = '🖼️ [Hình ảnh]';
+              imageUrl = (first.payload && first.payload.url) || '';
+            } else if (first.type === 'video') {
+              msgText = '🎥 [Video]';
+            } else if (first.type === 'audio') {
+              msgText = '🎤 [Tin nhắn thoại]';
+            } else if (first.type === 'file') {
+              msgText = '📎 [Tệp đính kèm]';
+            } else {
+              msgText = '📩 [Đính kèm]';
+            }
+          }
+          if (msgText) {
+            const senderName = await getFbSenderName(ev.sender && ev.sender.id);
+            incomingEvents.unshift({
+              eventId: (ev.message && ev.message.mid) || ('m_' + Date.now()),
+              id: 'fb_dm_' + ev.sender.id,
+              platform: 'facebook',
+              type: 'message',
+              senderId: ev.sender.id,
+              senderName,
+              text: msgText,
+              imageUrl,
+              time: vnTimeNow()
+            });
+          }
         }
       }
       // Page Feed Comments
