@@ -11,6 +11,10 @@ const FB_VERIFY_TOKEN = process.env.FB_VERIFY_TOKEN || 'omnichat_verify_123';
 const FB_PAGE_TOKEN = process.env.FB_PAGE_TOKEN || '';
 const YT_API_KEY = process.env.YT_API_KEY || '';
 const YT_ACCESS_TOKEN = process.env.YT_ACCESS_TOKEN || '';
+const TIKTOK_CLIENT_KEY = process.env.TIKTOK_CLIENT_KEY || '';
+const TIKTOK_CLIENT_SECRET = process.env.TIKTOK_CLIENT_SECRET || '';
+const TIKTOK_REDIRECT_URI = process.env.TIKTOK_REDIRECT_URI || 'https://harmonious-lollipop-c797c4.netlify.app/';
+let tiktokSession = { connected: false, openId: '', displayName: '', avatarUrl: '', accessToken: '', refreshToken: '', connectedAt: '' };
 
 const incomingEvents = [];
 const fbNameCache = {};
@@ -201,17 +205,99 @@ app.post('/api/youtube/reply', async (req, res) => {
   }
 });
 
-// 5. TikTok Webhook Stub (Requires TikTok Developer Approval)
+// 5. TikTok OAuth (Login Kit) & Webhook Receiver
+app.get('/api/tiktok/status', (req, res) => {
+  res.json({
+    ok: true,
+    configured: Boolean(TIKTOK_CLIENT_KEY && TIKTOK_CLIENT_SECRET),
+    connected: tiktokSession.connected,
+    account: tiktokSession.connected ? {
+      openId: tiktokSession.openId,
+      displayName: tiktokSession.displayName,
+      avatarUrl: tiktokSession.avatarUrl,
+      connectedAt: tiktokSession.connectedAt
+    } : null
+  });
+});
+
+app.get('/api/tiktok/auth-url', (req, res) => {
+  if (!TIKTOK_CLIENT_KEY) {
+    return res.status(400).json({ ok: false, message: 'Chưa cài TIKTOK_CLIENT_KEY trên Render Environment' });
+  }
+  const url = 'https://www.tiktok.com/v2/auth/authorize/'
+    + '?client_key=' + encodeURIComponent(TIKTOK_CLIENT_KEY)
+    + '&scope=' + encodeURIComponent('user.info.basic')
+    + '&response_type=code'
+    + '&redirect_uri=' + encodeURIComponent(TIKTOK_REDIRECT_URI)
+    + '&state=omnichat_tt';
+  res.json({ ok: true, url });
+});
+
+app.post('/api/tiktok/callback', async (req, res) => {
+  const { code } = req.body || {};
+  if (!code) return res.status(400).json({ ok: false, message: 'Thiếu mã code từ TikTok' });
+  if (!TIKTOK_CLIENT_KEY || !TIKTOK_CLIENT_SECRET) {
+    return res.status(400).json({ ok: false, message: 'Thiếu TIKTOK_CLIENT_KEY hoặc TIKTOK_CLIENT_SECRET trên Render' });
+  }
+  try {
+    const params = new URLSearchParams({
+      client_key: TIKTOK_CLIENT_KEY,
+      client_secret: TIKTOK_CLIENT_SECRET,
+      code,
+      grant_type: 'authorization_code',
+      redirect_uri: TIKTOK_REDIRECT_URI
+    });
+    const r = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: params.toString()
+    });
+    const tok = await r.json();
+    if (!tok.access_token) {
+      return res.status(400).json({ ok: false, message: tok.error_description || tok.message || 'Không lấy được Token TikTok', data: tok });
+    }
+    let displayName = 'Tài khoản TikTok';
+    let avatarUrl = '';
+    try {
+      const ur = await fetch('https://open.tiktokapis.com/v2/user/info/?fields=open_id,display_name,avatar_url', {
+        headers: { 'Authorization': 'Bearer ' + tok.access_token }
+      });
+      const ud = await ur.json();
+      if (ud && ud.data && ud.data.user) {
+        displayName = ud.data.user.display_name || displayName;
+        avatarUrl = ud.data.user.avatar_url || '';
+      }
+    } catch (e) {}
+    tiktokSession = {
+      connected: true,
+      openId: tok.open_id || '',
+      displayName,
+      avatarUrl,
+      accessToken: tok.access_token,
+      refreshToken: tok.refresh_token || '',
+      connectedAt: vnTimeNow()
+    };
+    return res.json({ ok: true, account: { openId: tiktokSession.openId, displayName, avatarUrl } });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 app.post('/webhook/tiktok', (req, res) => {
+  const b = req.body || {};
+  const evtName = b.event || b.type || 'webhook';
+  const msgText = (b.content && (b.content.text || b.content.comment_text)) || b.text || ('Sự kiện TikTok: ' + evtName);
+  const sender = (b.user_openid || b.from_user_id || 'tiktok_user');
   incomingEvents.unshift({
     eventId: 'tt_' + Date.now(),
-    id: 'tt_evt_' + Date.now(),
+    id: 'tt_evt_' + sender,
     platform: 'tiktok',
     type: 'comment',
-    text: JSON.stringify(req.body),
-    time: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+    senderName: b.sender_name || ('TikTok ' + String(sender).slice(-6)),
+    text: String(msgText),
+    time: vnTimeNow()
   });
-  res.json({ ok: true });
+  res.status(200).json({ ok: true });
 });
 
 app.get('/api/events', (req, res) => {
