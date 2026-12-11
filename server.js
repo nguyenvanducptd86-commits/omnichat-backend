@@ -76,9 +76,10 @@ app.post('/webhook/facebook', async (req, res) => {
           const likeStickers = [369239263222822, 369239343222814, 369239383222810];
           if (!msgText && atts.length) {
             const first = atts[0];
-            if (likeStickers.includes(Number(ev.message.sticker_id))) {
+            const stickerId = Number(ev.message.sticker_id || (first.payload && first.payload.sticker_id) || 0);
+            if (likeStickers.includes(stickerId)) {
               msgText = '👍';
-            } else if (ev.message.sticker_id) {
+            } else if (stickerId) {
               msgText = '🎨 [Sticker]';
               imageUrl = (first.payload && first.payload.url) || '';
             } else if (first.type === 'image') {
