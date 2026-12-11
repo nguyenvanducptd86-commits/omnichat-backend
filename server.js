@@ -67,8 +67,19 @@ app.post('/webhook/facebook', async (req, res) => {
   const body = req.body;
   if (body.object === 'page') {
     for (const entry of (body.entry || [])) {
-      // Messenger DM (text, like thumbs-up, stickers, images, audio, video, files)
+      // Messenger DM (text, like thumbs-up, stickers, images, audio, video, files, read receipts)
       for (const ev of (entry.messaging || [])) {
+        if (ev.read && ev.read.watermark && ev.sender && ev.sender.id) {
+          incomingEvents.unshift({
+            eventId: 'read_' + ev.sender.id + '_' + ev.read.watermark,
+            id: 'fb_dm_' + ev.sender.id,
+            platform: 'facebook',
+            type: 'read',
+            senderId: ev.sender.id,
+            watermark: ev.read.watermark,
+            time: vnTimeNow()
+          });
+        }
         if (ev.message && !ev.message.is_echo) {
           const atts = Array.isArray(ev.message.attachments) ? ev.message.attachments : [];
           let msgText = ev.message.text || '';
