@@ -36,6 +36,18 @@ async function getFbSenderName(senderId) {
       return fullName;
     }
   } catch (e) {}
+  try {
+    const r2 = await fetch(`https://graph.facebook.com/v20.0/me/conversations?fields=participants&limit=25&access_token=${encodeURIComponent(FB_PAGE_TOKEN)}`);
+    const d2 = await r2.json();
+    for (const c of (d2.data || [])) {
+      for (const p of ((c.participants && c.participants.data) || [])) {
+        if (String(p.id) === String(senderId) && p.name) {
+          fbNameCache[senderId] = p.name;
+          return p.name;
+        }
+      }
+    }
+  } catch (e) {}
   return 'Khách ' + senderId;
 }
 
